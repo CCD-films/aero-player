@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Aero Player</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", sans-serif;
+    color: #123;
+    overflow: hidden;
+    user-select: none;
+    background: transparent;           /* デスクトップを透過 */
+  }
+
+  /* ================= ウィンドウ本体 ================= */
+  .app {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    /* Windows 11 のウィンドウ角丸(8px)に合わせる。DWM 側でも同じ半径で切り抜かれる */
+    border-radius: 8px;
+    /* Aero ガラス: 背面のアクリルに空色のティントを重ねる */
+    background:
+      radial-gradient(ellipse at 15% 100%, rgba(180,240,200,0.30) 0%, transparent 55%),
+      radial-gradient(ellipse at 85% 0%,   rgba(255,255,255,0.40) 0%, transparent 55%),
+      linear-gradient(180deg, rgba(120,200,255,0.32) 0%, rgba(190,230,255,0.26) 45%, rgba(215,245,215,0.30) 100%);
+    backdrop-filter: blur(6px) saturate(150%);
+    -webkit-backdrop-filter: blur(6px) saturate(150%);
+    border: 1px solid rgba(255,255,255,0.65);
+    box-shadow:
+      0 1px 0 rgba(255,255,255,0.85) inset,
+      0 -1px 0 rgba(120,160,200,0.35) inset;
+    display: grid;
+    grid-template-rows: 32px 68px 1fr 34px;
+    overflow: hidden;
+  }
+  .app.maximized { border-radius: 0; border-color: transparent; }
+
+  /* 背景のバブル (静止) */
+  .bubbles { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; border-radius: 8px; }
+  .bubble {
+    position: absolute; border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.85), rgba(255,255,255,0.12) 62%, rgba(255,255,255,0) 72%);
+  }
+
+  /* ================= Windows タイトルバー ================= */
+  .winbar {
+    position: relative; z-index: 2;
+    display: flex; align-items: center;
+    background: linear-gradient(180deg, rgba(255,255,255,0.55), rgba(225,240,255,0.30));
+    border-bottom: 1px solid rgba(255,255,255,0.5);
+    -webkit-app-region: drag;
+  }
+  .winbar .appicon { width: 16px; height: 16px; margin: 0 8px 0 10px; }
+  .winbar .apptitle {
+    font-size: 12px; color: #0d2d55; text-shadow: 0 1px 0 rgba(255,255,255,0.9);
+    flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .caption { display: flex; height: 100%; -webkit-app-region: no-drag; }
+  .capbtn {
+    width: 46px; height: 100%;
+    border: 0; background: transparent; cursor: default;
+    font-family: "Segoe MDL2 Assets", "Segoe Fluent Icons";
+    font-size: 10px; color: #10375f;
+    display: grid; place-items: center;
+    transition: background .12s ease;
+  }
+  .capbtn:hover { background: rgba(255,255,255,0.55); }
+  .capbtn:active { background: rgba(255,255,255,0.35); }
+  .capbtn.close:hover { background: #e81123; color: #fff; }
+  .capbtn.close:active { background: #f1707a; color: #fff; }
+  /* Segoe MDL2 が無い環境向けフォールバック字形 */
+  .capbtn .fb { font-family: "Segoe UI", sans-serif; font-size: 13px; display: none; }
+  .no-mdl2 .capbtn .gl { display: none; }
+  .no-mdl2 .capbtn .fb { display: block; }
+
+  /* ================= トランスポート ================= */
+  .titlebar {
+    position: relative; z-index: 2;
+    display: grid;
+    grid-template-columns: 160px 1fr 190px;
+    align-items: center;
+    padding: 0 14px;
+    background:
+      linear-gradient(180deg, rgba(250,253,255,0.85) 0%, rgba(203,226,244,0.75) 45%, rgba(169,200,226,0.75) 55%, rgba(203,224,240,0.80) 100%);
+    border-bottom: 1px solid rgba(70,110,150,0.35);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.85) inset, 0 -1px 0 rgba(255,255,255,0.4) inset;
+    gap: 12px;
+  }
+  .controls { display: flex; align-items: center; gap: 8px; justify-self: start; }
+  .btn {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid rgba(40,80,120,0.6);
+    background: radial-gradient(circle at 50% 15%, #ffffff 0%, #eaf3fb 30%, #b7d3e8 60%, #7ea9c8 100%);
+    box-shadow:
+      0 1px 0 rgba(255,255,255,0.9) inset,
+      0 -6px 8px rgba(0,0,0,0.08) inset,
+      0 2px 3px rgba(20,60,100,0.35);
+    display: grid; place-items: center;
+    cursor: pointer;
+    transition: transform .05s ease;
+  }
+  .btn:active { transform: translateY(1px); box-shadow: 0 1px 2px rgba(20,60,100,0.5) inset; }
+  .btn.big { width: 44px; height: 44px; }
+  .btn svg { width: 14px; height: 14px; fill: #123; filter: drop-shadow(0 1px 0 rgba(255,255,255,0.7)); }
+  .btn.big svg { width: 18px; height: 18px; }
+
+  .display {
+    justify-self: stretch;
+    height: 48px;
+    border-radius: 10px;
+    padding: 6px 12px;
+    background: linear-gradient(180deg, #0a1f3a 0%, #123a66 50%, #1a4d88 100%);
+    border: 1px solid rgba(255,255,255,0.4);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, 0 -1px 0 rgba(0,0,0,0.4) inset, 0 2px 6px rgba(0,0,0,0.25);
+    color: #cfe8ff;
+    display: grid; grid-template-rows: 1fr auto; gap: 4px;
+    position: relative; overflow: hidden;
+  }
+  .display::before {
+    content: ""; position: absolute; inset: 0 0 55% 0;
+    background: linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0));
+    pointer-events: none;
+  }
+  .np { display: flex; justify-content: space-between; font-size: 12px; }
+  .np .title { font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70%; text-shadow: 0 1px 0 rgba(0,0,0,0.6); }
+  .np .times { font-variant-numeric: tabular-nums; opacity: 0.9; }
+  .seek {
+    height: 10px; border-radius: 5px; position: relative; cursor: pointer;
+    background: linear-gradient(180deg, #041428, #0a2745);
+    border: 1px solid rgba(0,0,0,0.5);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.15) inset;
+  }
+  .seek .fill {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 0%;
+    background: linear-gradient(180deg, #b9e1ff 0%, #52a8e8 50%, #1f78c8 100%);
+    border-radius: 5px;
+    box-shadow: 0 0 6px rgba(120,200,255,0.8), 0 1px 0 rgba(255,255,255,0.7) inset;
+  }
+
+  .volwrap { display: flex; align-items: center; gap: 8px; justify-self: end; }
+  .vol {
+    width: 90px; height: 8px; border-radius: 4px; position: relative; cursor: pointer;
+    background: linear-gradient(180deg, #d6e6f2, #a9c4d9);
+    border: 1px solid rgba(70,110,150,0.6);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.8) inset;
+  }
+  .vol .fill {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 70%;
+    background: linear-gradient(180deg, #ffffff, #7fc5ff 60%, #2a83d0);
+    border-radius: 4px; box-shadow: 0 0 4px rgba(120,200,255,0.7);
+  }
+  .icon { width: 16px; height: 16px; fill: #234; opacity: 0.85; }
+
+  /* ================= 本体 ================= */
+  .body { position: relative; z-index: 2; display: grid; grid-template-columns: 190px 1fr; min-height: 0; }
+  .sidebar {
+    background: linear-gradient(180deg, rgba(230,242,255,0.62), rgba(200,225,245,0.52));
+    border-right: 1px solid rgba(120,160,200,0.45);
+    padding: 12px 0; overflow-y: auto;
+  }
+  .sect { font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; color: #567; padding: 8px 14px 4px; }
+  .item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 14px; font-size: 13px; cursor: pointer; color: #123;
+    border-top: 1px solid rgba(255,255,255,0.55);
+    border-bottom: 1px solid rgba(120,160,200,0.15);
+  }
+  .item:hover { background: rgba(255,255,255,0.4); }
+  .item.active {
+    background: linear-gradient(180deg, #a9d4ff 0%, #4a95e0 50%, #2f7bc8 100%);
+    color: #fff; text-shadow: 0 1px 0 rgba(0,0,0,0.3);
+    border-color: rgba(255,255,255,0.5);
+  }
+  .item svg { width: 14px; height: 14px; }
+  .item .count {
+    margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 8px;
+    background: rgba(255,255,255,0.75); color: #456;
+    border: 1px solid rgba(120,160,200,0.4);
+  }
+  .item.active .count { background: rgba(255,255,255,0.3); color: #fff; border-color: rgba(255,255,255,0.5); text-shadow: none; }
+
+  .main { display: grid; grid-template-columns: 220px 1fr; min-height: 0; }
+  .npPanel {
+    padding: 16px;
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.45), rgba(255,255,255,0) 60%),
+      linear-gradient(180deg, rgba(220,240,255,0.35), rgba(180,215,240,0.35));
+    border-right: 1px solid rgba(120,160,200,0.35);
+    display: flex; flex-direction: column; gap: 12px; align-items: center;
+  }
+  .art {
+    width: 180px; height: 180px; border-radius: 10px;
+    background: linear-gradient(135deg, #7ec8ff 0%, #4a95e0 55%, #1c5da0 100%);
+    border: 1px solid rgba(255,255,255,0.7);
+    box-shadow: 0 8px 20px rgba(0,40,90,0.4), 0 1px 0 rgba(255,255,255,0.9) inset, 0 -20px 30px rgba(0,20,60,0.3) inset;
+    position: relative; overflow: hidden; display: grid; place-items: center;
+  }
+  .art::after {
+    content: ""; position: absolute; inset: 0 0 50% 0;
+    background: linear-gradient(180deg, rgba(255,255,255,0.55), rgba(255,255,255,0));
+    border-radius: 10px 10px 40% 40%;
+  }
+  .art svg { width: 70px; height: 70px; opacity: 0.9; z-index: 1; }
+  .viz {
+    width: 180px; height: 60px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.4);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.5) inset, 0 -1px 0 rgba(0,0,0,0.4) inset;
+    display: block;
+  }
+  .meta { text-align: center; font-size: 12px; color: #234; }
+  .meta .t { font-weight: 700; font-size: 14px; color: #0a2a55; text-shadow: 0 1px 0 rgba(255,255,255,0.7); }
+
+  .listwrap { display: flex; flex-direction: column; min-height: 0; }
+  .listhead {
+    display: grid; grid-template-columns: 36px 1fr 130px 54px 30px;
+    padding: 6px 12px;
+    background: linear-gradient(180deg, rgba(246,251,255,0.9), rgba(202,220,236,0.85));
+    border-bottom: 1px solid rgba(90,130,170,0.45);
+    font-size: 11px; color: #345;
+    box-shadow: 0 1px 0 rgba(255,255,255,0.9) inset;
+  }
+  .list { flex: 1; overflow-y: auto; background: rgba(255,255,255,0.22); }
+  .row {
+    display: grid; grid-template-columns: 36px 1fr 130px 54px 30px;
+    padding: 6px 12px; font-size: 13px; cursor: pointer;
+    border-bottom: 1px solid rgba(150,180,210,0.22); color: #123;
+  }
+  .row:nth-child(even) { background: rgba(210,230,250,0.28); }
+  .row:hover { background: rgba(180,215,250,0.5); }
+  .row.playing {
+    background: linear-gradient(180deg, #b9dcff 0%, #6aa8de 50%, #3a7bbf 100%);
+    color: #fff; text-shadow: 0 1px 0 rgba(0,0,0,0.3);
+  }
+  .row .num { color: #567; }
+  .row.playing .num { color: #eaf3ff; }
+  .row .cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* プレイリスト登録用の星 */
+  .star {
+    text-align: center; cursor: pointer; line-height: 1;
+    color: rgba(60,110,160,0.35); text-shadow: 0 1px 0 rgba(255,255,255,0.7);
+  }
+  .star.on { color: #f0a81e; text-shadow: 0 0 4px rgba(255,200,80,0.8), 0 1px 0 rgba(255,255,255,0.6); }
+  .star:hover { color: #f5c455; }
+  .row.playing .star { color: rgba(255,255,255,0.55); text-shadow: none; }
+  .row.playing .star.on { color: #ffdb70; }
+  .empty { padding: 30px; text-align: center; color: #234; font-size: 13px; text-shadow: 0 1px 0 rgba(255,255,255,0.7); }
+
+  /* ドロップ中のハイライト */
+  .app.dragover .list { box-shadow: inset 0 0 0 2px rgba(60,150,230,0.9); }
+
+  .status {
+    position: relative; z-index: 2;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px; font-size: 11px; color: #234;
+    background: linear-gradient(180deg, rgba(230,240,248,0.85) 0%, rgba(193,213,230,0.8) 100%);
+    border-top: 1px solid rgba(255,255,255,0.8);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.9) inset;
+  }
+  .addbtn {
+    padding: 3px 10px; border-radius: 10px;
+    border: 1px solid rgba(40,80,120,0.6);
+    background: linear-gradient(180deg, #ffffff, #d6e6f4 50%, #a9c8e2 51%, #cbe0f0 100%);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.9) inset, 0 1px 2px rgba(0,0,0,0.2);
+    cursor: pointer; font-size: 11px; color: #123;
+  }
+  .addbtn:active { transform: translateY(1px); }
+  .addbtn:disabled { opacity: 0.5; cursor: default; transform: none; }
+  .status .btns { display: flex; gap: 6px; align-items: center; }
+  button.addbtn { font-family: inherit; }
+  input[type=file] { display: none; }
+
+  /* ダウンロード進捗 */
+  .dlstat { display: none; align-items: center; gap: 8px; flex: 1; margin: 0 12px; }
+  .dlstat.on { display: flex; }
+  .dlstat .track {
+    flex: 1; max-width: 240px; height: 8px; border-radius: 4px; overflow: hidden;
+    background: linear-gradient(180deg, #b9cddc, #d8e8f4);
+    border: 1px solid rgba(70,110,150,0.6);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.8) inset;
+  }
+  .dlstat .track i {
+    display: block; height: 100%; width: 0%;
+    background: linear-gradient(180deg, #ffffff, #8fe36a 55%, #3f9c22);
+    box-shadow: 0 0 5px rgba(140,240,120,0.8);
+    transition: width .18s ease;
+  }
+  .dlstat .label { white-space: nowrap; color: #123; }
+
+  /* URL 入力ダイアログ */
+  .overlay {
+    position: absolute; inset: 0; z-index: 20; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(10,40,80,0.28);
+    backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  }
+  .overlay.on { display: flex; }
+  .dialog {
+    width: 420px; max-width: 90%; padding: 18px; border-radius: 10px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.92), rgba(215,235,252,0.92));
+    border: 1px solid rgba(255,255,255,0.9);
+    box-shadow: 0 14px 34px rgba(0,30,70,0.45), 0 1px 0 rgba(255,255,255,0.95) inset;
+  }
+  .dialog h2 { font-size: 14px; color: #0a2a55; margin-bottom: 10px; text-shadow: 0 1px 0 rgba(255,255,255,0.8); }
+  .dialog input[type=text] {
+    width: 100%; padding: 7px 10px; font-size: 13px; font-family: inherit;
+    border-radius: 6px; border: 1px solid rgba(70,110,150,0.7);
+    background: linear-gradient(180deg, #eef6fc, #ffffff);
+    box-shadow: 0 1px 3px rgba(0,40,80,0.18) inset;
+    color: #123; outline: none;
+  }
+  .dialog input[type=text]:focus { border-color: #3a8ed8; box-shadow: 0 0 0 2px rgba(90,170,235,0.45), 0 1px 3px rgba(0,40,80,0.18) inset; }
+  .dialog .msg { font-size: 11px; color: #b12; margin-top: 8px; min-height: 14px; }
+  .dialog .note { font-size: 12px; color: #234; line-height: 1.6; margin-bottom: 8px; }
+  .dialog .note.dim { font-size: 11px; color: #567; }
+  .dialog .note b { color: #0a2a55; }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb {
+    background: linear-gradient(180deg, #cfe4f5, #7fabd0);
+    border-radius: 5px; border: 1px solid rgba(255,255,255,0.6);
+  }
+  ::-webkit-scrollbar-track { background: rgba(200,220,240,0.25); }
+</style>
+</head>
+<body>
+  <div class="app" id="app">
+    <div class="bubbles" id="bubbles"></div>
+
+    <!-- Windows タイトルバー -->
+    <div class="winbar">
+      <svg class="appicon" viewBox="0 0 24 24" fill="#1c5da0"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg>
+      <div class="apptitle">Aero Player</div>
+      <div class="caption">
+        <button class="capbtn" id="btnMin" title="最小化"><span class="gl">&#xE921;</span><span class="fb">&#8211;</span></button>
+        <button class="capbtn" id="btnMax" title="最大化"><span class="gl" id="maxGlyph">&#xE922;</span><span class="fb">&#9633;</span></button>
+        <button class="capbtn close" id="btnClose" title="閉じる"><span class="gl">&#xE8BB;</span><span class="fb">&#10005;</span></button>
+      </div>
+    </div>
+
+    <!-- トランスポート -->
+    <div class="titlebar">
+      <div class="controls">
+        <button class="btn" id="prev" title="前へ">
+          <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+        </button>
+        <button class="btn big" id="play" title="再生 / 一時停止">
+          <svg viewBox="0 0 24 24"><path id="playIcon" d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button class="btn" id="next" title="次へ">
+          <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+        </button>
+      </div>
+
+      <div class="display">
+        <div class="np">
+          <span class="title" id="npTitle">Aero Player</span>
+          <span class="times"><span id="tCur">0:00</span> / <span id="tTot">0:00</span></span>
+        </div>
+        <div class="seek" id="seek"><div class="fill" id="seekFill"></div></div>
+      </div>
+
+      <div class="volwrap">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M3 10v4h4l5 5V5L7 10H3zm13.5 2c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg>
+        <div class="vol" id="vol"><div class="fill" id="volFill"></div></div>
+      </div>
+    </div>
+
+    <!-- 本体 -->
+    <div class="body">
+      <div class="sidebar">
+        <div class="sect">ライブラリ</div>
+        <div class="item active" data-view="music">
+          <svg viewBox="0 0 24 24" fill="#2a6fb0"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg>
+          ミュージック <span class="count" id="cMusic">0</span>
+        </div>
+        <div class="item" data-view="playlist">
+          <svg viewBox="0 0 24 24" fill="#2a6fb0"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>
+          プレイリスト <span class="count" id="cPlaylist">0</span>
+        </div>
+        <div class="item" data-view="recent">
+          <svg viewBox="0 0 24 24" fill="#2a6fb0"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm-1 15V7l7 5z"/></svg>
+          最近再生した項目 <span class="count" id="cRecent">0</span>
+        </div>
+        <div class="sect">デバイス</div>
+        <div class="item" data-view="local">
+          <svg viewBox="0 0 24 24" fill="#2a6fb0"><path d="M12 1a4 4 0 0 0-4 4v6a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zm7 10a7 7 0 0 1-14 0H3a9 9 0 0 0 8 8.94V23h2v-3.06A9 9 0 0 0 21 11z"/></svg>
+          マイコンピュータ <span class="count" id="cLocal">0</span>
+        </div>
+      </div>
+
+      <div class="main">
+        <div class="npPanel">
+          <div class="art">
+            <svg viewBox="0 0 24 24" fill="rgba(255,255,255,0.95)"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg>
+          </div>
+          <canvas class="viz" id="viz" width="360" height="120"></canvas>
+          <div class="meta">
+            <div class="t" id="mTitle">未再生</div>
+            <div id="mArtist">アーティスト情報なし</div>
+          </div>
+        </div>
+
+        <div class="listwrap">
+          <div class="listhead">
+            <div>#</div><div id="colTitle">タイトル</div><div>アーティスト</div>
+            <div style="text-align:right">時間</div><div></div>
+          </div>
+          <div class="list" id="list">
+            <div class="empty">「曲を追加」から読み込むか、<br>音楽ファイルをここにドロップしてください。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="status">
+      <span id="statusText">0 曲</span>
+      <div class="dlstat" id="dlStat">
+        <div class="track"><i id="dlBar"></i></div>
+        <span class="label" id="dlText"></span>
+      </div>
+      <div class="btns">
+        <button class="addbtn" id="btnUrl" title="クリップボードの URL を yt-dlp で MP3 として保存">&#8595; URL から追加</button>
+        <button class="addbtn" id="btnFolder">ライブラリを開く</button>
+        <label class="addbtn">
+          + 曲を追加
+          <input type="file" id="fileInput" accept="audio/*" multiple>
+        </label>
+      </div>
+    </div>
+
+    <!-- 初回セットアップ (yt-dlp / FFmpeg) -->
+    <div class="overlay" id="setupOverlay">
+      <div class="dialog">
+        <h2>ダウンロード機能のセットアップ</h2>
+        <p class="note" id="setupMsg"></p>
+        <p class="note dim">
+          YouTube などから音声を取り込むために <b>yt-dlp</b> と <b>FFmpeg</b> を使います。
+          winget（Windows 標準のアプリ インストーラー）で導入します。
+        </p>
+        <div class="msg" id="setupErr"></div>
+        <div class="actions">
+          <button class="addbtn" id="setupManual">手動で入れる</button>
+          <button class="addbtn" id="setupCancel">あとで</button>
+          <button class="addbtn" id="setupOk">自動インストール</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- URL 入力ダイアログ -->
+    <div class="overlay" id="overlay">
+      <div class="dialog">
+        <h2>URL から MP3 を保存</h2>
+        <input type="text" id="urlInput" placeholder="https://..." spellcheck="false">
+        <div class="msg" id="urlMsg"></div>
+        <div class="actions">
+          <button class="addbtn" id="urlCancel">キャンセル</button>
+          <button class="addbtn" id="urlOk">ダウンロード</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const app = $('app');
+
+  /* ---------- Segoe MDL2 の有無を判定 ---------- */
+  if (!document.fonts || !document.fonts.check('12px "Segoe MDL2 Assets"')) {
+    document.body.classList.add('no-mdl2');
+  }
+
+  /* ---------- ウィンドウ操作 (Electron) ---------- */
+  const ctl = window.winCtl;
+  $('btnMin').onclick = () => ctl && ctl.minimize();
+  $('btnMax').onclick = () => ctl && ctl.toggleMaximize();
+  $('btnClose').onclick = () => ctl ? ctl.close() : window.close();
+  if (ctl) {
+    ctl.onState(max => {
+      app.classList.toggle('maximized', max);
+      $('maxGlyph').innerHTML = max ? '&#xE923;' : '&#xE922;';
+      $('btnMax').title = max ? '元のサイズに戻す' : '最大化';
+    });
+  }
+
+  /* ---------- バブル (静止配置) ---------- */
+  const bWrap = $('bubbles');
+  for (let i = 0; i < 16; i++) {
+    const b = document.createElement('div');
+    b.className = 'bubble';
+    const size = 10 + Math.random() * 55;
+    b.style.width = b.style.height = size + 'px';
+    b.style.left = Math.random() * 100 + '%';
+    b.style.top = Math.random() * 100 + '%';
+    // 小さい泡ほど淡く、奥行きが出るようにする
+    b.style.opacity = (0.28 + (1 - size / 65) * 0.3).toFixed(2);
+    bWrap.appendChild(b);
+  }
+
+  /* ---------- プレーヤー ---------- */
+  const audio = new Audio();   // 音量は初期化の最後に setVolume() で設定する
+  let tracks = [];
+  let idx = -1;
+
+  const list = $('list'), npTitle = $('npTitle');
+  const mTitle = $('mTitle'), mArtist = $('mArtist');
+  const tCur = $('tCur'), tTot = $('tTot');
+  const seek = $('seek'), seekFill = $('seekFill');
+  const vol = $('vol'), volFill = $('volFill');
+  const playIcon = $('playIcon'), statusText = $('statusText');
+
+  const fmt = s => {
+    if (!isFinite(s) || s < 0) return '0:00';
+    s = Math.floor(s);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  };
+  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  /* ---------- 表示ビュー ---------- */
+  // tracks は全曲のマスタ配列。各ビューは tracks への添字リストを返す。
+  let view = 'music';
+
+  const VIEWS = {
+    music:    { label: 'ミュージック',       empty: '「曲を追加」から読み込むか、<br>音楽ファイルをここにドロップしてください。' },
+    playlist: { label: 'プレイリスト',       empty: '★ をクリックした曲がここに集まります。' },
+    recent:   { label: '最近再生した項目',   empty: 'まだ再生した曲がありません。' },
+    local:    { label: 'マイコンピュータ',   empty: 'このPCから読み込んだ曲がここに表示されます。<br>「曲を追加」またはドラッグ&ドロップで追加できます。' }
+  };
+
+  function listFor(v) {
+    const all = tracks.map((_, i) => i);
+    if (v === 'playlist') return all.filter(i => tracks[i].fav);
+    if (v === 'local')    return all.filter(i => tracks[i].source === 'local');
+    if (v === 'recent')   return all.filter(i => tracks[i].lastPlayed)
+                                    .sort((a, b) => tracks[b].lastPlayed - tracks[a].lastPlayed);
+    return all;
+  }
+
+  // 表示 / 前後移動に使う並び順。再生のたびに並び替わって列が飛び跳ねないよう、
+  // ビュー切り替えや曲の増減のタイミングでだけ取り直すスナップショットにする。
+  let navOrder = [];
+  const refresh = () => { navOrder = listFor(view); render(); };
+
+  function render() {
+    const ids = navOrder;
+
+    if (!ids.length) {
+      list.innerHTML = `<div class="empty">${VIEWS[view].empty}</div>`;
+    } else {
+      list.innerHTML = ids.map((gi, n) => {
+        const t = tracks[gi];
+        return `
+        <div class="row ${gi === idx ? 'playing' : ''}" data-i="${gi}">
+          <div class="num">${n + 1}</div>
+          <div class="cell">${esc(t.title)}</div>
+          <div class="cell">${esc(t.artist || '—')}</div>
+          <div style="text-align:right">${fmt(t.duration)}</div>
+          <div class="star ${t.fav ? 'on' : ''}" data-fav="${gi}" title="プレイリストに追加 / 解除">${t.fav ? '★' : '☆'}</div>
+        </div>`;
+      }).join('');
+
+      list.querySelectorAll('.row').forEach(r => { r.onclick = () => play(+r.dataset.i); });
+      list.querySelectorAll('.star').forEach(s => {
+        s.onclick = e => { e.stopPropagation(); toggleFav(+s.dataset.fav); };
+      });
+    }
+
+    $('cMusic').textContent    = tracks.length;
+    $('cPlaylist').textContent = listFor('playlist').length;
+    $('cRecent').textContent   = listFor('recent').length;
+    $('cLocal').textContent    = listFor('local').length;
+    statusText.textContent = `${VIEWS[view].label} — ${ids.length} 曲`;
+  }
+
+  function toggleFav(i) {
+    tracks[i].fav = !tracks[i].fav;
+    saveFavs();
+    refresh();
+  }
+
+  // ライブラリ上の曲だけパスをキーに保存する (ローカル読み込み分はセッション限り)
+  function saveFavs() {
+    if (!window.lib) return;
+    window.lib.setFavorites(tracks.filter(t => t.fav && t.path).map(t => t.path));
+  }
+
+  // サイドバーのビュー切り替え
+  document.querySelectorAll('.item[data-view]').forEach(el => {
+    el.onclick = () => {
+      document.querySelectorAll('.item[data-view]').forEach(x => x.classList.remove('active'));
+      el.classList.add('active');
+      view = el.dataset.view;
+      refresh();
+    };
+  });
+
+  const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
+                 wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', wma: 'audio/x-ms-wma' };
+
+  let libBlobUrl = null;   // ライブラリ再生用の一時 Blob (1曲ぶんだけ保持)
+
+  // ライブラリのファイルは file:// のままだと Web Audio 経由で無音になるので Blob 化する
+  async function resolveSrc(t) {
+    if (t.url) return t.url;
+    const bytes = await window.lib.read(t.path);
+    const ext = t.path.split('.').pop().toLowerCase();
+    if (libBlobUrl) URL.revokeObjectURL(libBlobUrl);
+    libBlobUrl = URL.createObjectURL(new Blob([bytes], { type: MIME[ext] || 'audio/mpeg' }));
+    return libBlobUrl;
+  }
+
+  let playToken = 0;
+
+  async function play(i) {
+    if (i < 0 || i >= tracks.length) return;
+    idx = i;
+    const t = tracks[i];
+    t.lastPlayed = Date.now();
+    npTitle.textContent = t.title;
+    mTitle.textContent = t.title;
+    mArtist.textContent = t.artist || 'アーティスト情報なし';
+    render();
+
+    const token = ++playToken;
+    let src;
+    try {
+      src = await resolveSrc(t);
+    } catch (err) {
+      npTitle.textContent = `読み込みに失敗: ${t.title}`;
+      console.error('resolveSrc failed', t.path || t.url, err);
+      return;
+    }
+    if (token !== playToken) return;   // 読み込み中に別の曲へ切り替わった
+    audio.src = src;
+    audio.play().catch(() => {});
+  }
+
+  // 前後移動は表示中のビューの並び順に従う
+  function step(d) {
+    if (!navOrder.length) navOrder = listFor(view);
+    const ids = navOrder;
+    if (!ids.length) return;
+    const pos = ids.indexOf(idx);
+    play(pos < 0 ? ids[0] : ids[(pos + d + ids.length) % ids.length]);
+  }
+
+  $('play').onclick = () => {
+    if (!tracks.length) return;
+    if (idx < 0) return step(0);
+    audio.paused ? audio.play() : audio.pause();
+  };
+  $('prev').onclick = () => {
+    if (audio.currentTime > 3) audio.currentTime = 0;
+    else step(-1);
+  };
+  $('next').onclick = () => step(1);
+
+  // 壊れたファイルや未対応コーデックのときに黙って止まらないようにする
+  audio.onerror = () => {
+    if (!audio.src || idx < 0) return;
+    npTitle.textContent = `再生できません: ${tracks[idx].title}`;
+  };
+  audio.onplay = () => playIcon.setAttribute('d', 'M6 5h4v14H6zM14 5h4v14h-4z');
+  audio.onpause = () => playIcon.setAttribute('d', 'M8 5v14l11-7z');
+  audio.onended = () => $('next').click();
+  audio.ontimeupdate = () => {
+    tCur.textContent = fmt(audio.currentTime);
+    if (audio.duration) seekFill.style.width = (audio.currentTime / audio.duration * 100) + '%';
+  };
+  audio.onloadedmetadata = () => {
+    tTot.textContent = fmt(audio.duration);
+    if (idx >= 0) { tracks[idx].duration = audio.duration; render(); }
+  };
+
+  const dragBar = (bar, cb) => {
+    const move = e => {
+      const r = bar.getBoundingClientRect();
+      cb(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)));
+    };
+    bar.addEventListener('mousedown', e => {
+      move(e);
+      const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+  };
+  dragBar(seek, x => { if (audio.duration) audio.currentTime = x * audio.duration; });
+
+  // 音量は次回起動時に復元する。ドラッグ中に書き込みが殺到しないよう間引く。
+  let volSaveTimer = null;
+  function setVolume(x, persist = true) {
+    audio.volume = x;
+    volFill.style.width = (x * 100) + '%';
+    if (!persist || !window.lib) return;
+    clearTimeout(volSaveTimer);
+    volSaveTimer = setTimeout(() => window.lib.setSettings({ volume: x }), 400);
+  }
+  dragBar(vol, x => setVolume(x));
+
+  // ファイル名 "アーティスト - タイトル.mp3" を分解してトラック化。
+  // src は { url } (blob 済み) か { path } (ライブラリ上のファイル)。
+  function makeTrack(fileName, src) {
+    const name = fileName.replace(/\.[^.]+$/, '');
+    const parts = name.split(' - ');
+    return {
+      title: parts.length > 1 ? parts.slice(1).join(' - ') : name,
+      artist: parts.length > 1 ? parts[0] : '',
+      ...src,
+      source: src.path ? 'library' : 'local',
+      fav: false,
+      lastPlayed: 0,
+      duration: 0
+    };
+  }
+
+  function addFiles(files) {
+    const before = tracks.length;
+    files.filter(f => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|flac|wav|ogg|opus|wma)$/i.test(f.name))
+      .forEach(f => tracks.push(makeTrack(f.name, { url: URL.createObjectURL(f) })));
+    refresh();
+    if (idx < 0 && tracks.length > before) play(before);
+  }
+
+  $('fileInput').onchange = e => { addFiles(Array.from(e.target.files)); e.target.value = ''; };
+
+  /* ドラッグ&ドロップ */
+  document.addEventListener('dragover', e => { e.preventDefault(); app.classList.add('dragover'); });
+  document.addEventListener('dragleave', e => { if (e.relatedTarget === null) app.classList.remove('dragover'); });
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    app.classList.remove('dragover');
+    addFiles(Array.from(e.dataTransfer.files));
+  });
+
+  /* ---------- URL から MP3 を保存 (yt-dlp) ---------- */
+  const lib = window.lib;
+  const overlay = $('overlay'), urlInput = $('urlInput'), urlMsg = $('urlMsg');
+  const dlStat = $('dlStat'), dlBar = $('dlBar'), dlText = $('dlText');
+  const btnUrl = $('btnUrl');
+  let downloading = false;
+
+  const isUrl = s => /^https?:\/\/\S+$/i.test(s || '');
+
+  function showDialog(prefill) {
+    urlInput.value = prefill || '';
+    urlMsg.textContent = '';
+    overlay.classList.add('on');
+    urlInput.focus();
+    urlInput.select();
+  }
+  const hideDialog = () => overlay.classList.remove('on');
+
+  /* ---------- 初回セットアップ (yt-dlp / FFmpeg) ---------- */
+  const setupOverlay = $('setupOverlay'), setupMsg = $('setupMsg'), setupErr = $('setupErr');
+  const setupOk = $('setupOk');
+  let pendingUrl = null;      // セットアップ後に再開する URL
+  let installing = false;
+
+  function showSetup(missing, url) {
+    pendingUrl = url || null;
+    setupErr.textContent = '';
+    setupMsg.textContent = `${(missing && missing.length ? missing : ['yt-dlp', 'FFmpeg']).join(' と ')} が見つかりません。`;
+    setupOk.disabled = false;
+    setupOk.textContent = '自動インストール';
+    setupOverlay.classList.add('on');
+  }
+  const hideSetup = () => setupOverlay.classList.remove('on');
+
+  async function runSetup() {
+    if (installing) return;
+    installing = true;
+    setupOk.disabled = true;
+    setupErr.textContent = '';
+    setupOk.textContent = 'インストール中…';
+
+    const res = await lib.installDeps();
+    installing = false;
+    setupOk.disabled = false;
+    setupOk.textContent = '自動インストール';
+
+    if (res.ok) {
+      hideSetup();
+      if (pendingUrl) { const u = pendingUrl; pendingUrl = null; download(u); }
+    } else {
+      setupErr.textContent = res.error;
+    }
+  }
+
+  async function download(url) {
+    if (downloading) return;
+    if (!isUrl(url)) { showDialog(url); urlMsg.textContent = 'http / https の URL を入力してください。'; return; }
+
+    hideDialog();
+    downloading = true;
+    btnUrl.disabled = true;
+    dlStat.classList.add('on');
+    dlBar.style.width = '0%';
+    dlText.textContent = '接続中…';
+
+    const res = await lib.download(url);
+
+    downloading = false;
+    btnUrl.disabled = false;
+
+    if (res.ok) {
+      dlBar.style.width = '100%';
+      dlText.textContent = '保存しました';
+      tracks.push(makeTrack(res.track.name, { path: res.track.path }));
+      refresh();
+      if (idx < 0) play(tracks.length - 1);
+      setTimeout(() => dlStat.classList.remove('on'), 2500);
+    } else if (res.needSetup) {
+      dlStat.classList.remove('on');
+      showSetup(res.missing, url);
+    } else {
+      dlStat.classList.remove('on');
+      showDialog(url);
+      urlMsg.textContent = res.error;
+    }
+  }
+
+  if (lib) {
+    lib.onProgress(p => {
+      dlBar.style.width = p.percent + '%';
+      dlText.textContent = p.stage + ' ' + p.percent.toFixed(0) + '%';
+    });
+
+    // クリップボードに URL が入っていればそのまま実行、無ければ入力ダイアログ
+    btnUrl.onclick = async () => {
+      const clip = await lib.readClipboard();
+      isUrl(clip) ? download(clip) : showDialog(clip);
+    };
+    $('btnFolder').onclick = () => lib.reveal();
+    $('urlOk').onclick = () => download(urlInput.value.trim());
+    $('urlCancel').onclick = hideDialog;
+    urlInput.onkeydown = e => {
+      if (e.key === 'Enter') download(urlInput.value.trim());
+      if (e.key === 'Escape') hideDialog();
+    };
+    overlay.onclick = e => { if (e.target === overlay) hideDialog(); };
+
+    // セットアップダイアログ
+    setupOk.onclick = runSetup;
+    $('setupCancel').onclick = () => { pendingUrl = null; hideSetup(); };
+    $('setupManual').onclick = () => {
+      lib.openExternal('https://github.com/yt-dlp/yt-dlp/wiki/Installation');
+    };
+    setupOverlay.onclick = e => { if (e.target === setupOverlay && !installing) hideSetup(); };
+    lib.onDepsProgress(p => { setupOk.textContent = p.stage; });
+
+    // どこでも Ctrl+V で URL を貼り付けたら即ダウンロード
+    document.addEventListener('paste', e => {
+      if (e.target === urlInput) return;
+      const text = (e.clipboardData.getData('text') || '').trim();
+      if (isUrl(text)) { e.preventDefault(); download(text); }
+    });
+
+    // 起動時にライブラリと★の登録状況を読み込む
+    Promise.all([lib.list(), lib.getFavorites()]).then(([items, favs]) => {
+      const favSet = new Set(favs);
+      items.forEach(it => {
+        const t = makeTrack(it.name, { path: it.path });
+        t.fav = favSet.has(it.path);
+        tracks.push(t);
+      });
+      refresh();
+    });
+  } else {
+    // ブラウザで開いた場合はこれらの機能は使えない
+    btnUrl.disabled = true;
+    $('btnFolder').disabled = true;
+  }
+
+  /* キーボード */
+  document.addEventListener('keydown', e => {
+    if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
+    if (e.code === 'ArrowRight') audio.currentTime += 5;
+    if (e.code === 'ArrowLeft') audio.currentTime -= 5;
+  });
+
+  /* ---------- ビジュアライザ ---------- */
+  const canvas = $('viz'), ctx = canvas.getContext('2d');
+  let analyser, dataArr, audioCtx, source;
+  audio.addEventListener('play', () => {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      source = audioCtx.createMediaElementSource(audio);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 64;
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      dataArr = new Uint8Array(analyser.frequencyBinCount);
+    }
+    audioCtx.resume();
+  });
+
+  const BARS = 24;
+  const smooth = new Array(BARS).fill(0);
+  (function draw() {
+    requestAnimationFrame(draw);
+    const W = canvas.width, H = canvas.height;
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0a2745'); bg.addColorStop(1, '#05131f');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+    let vals;
+    if (analyser && !audio.paused) {
+      analyser.getByteFrequencyData(dataArr);
+      vals = Array.from({ length: BARS }, (_, i) => dataArr[i % dataArr.length] / 255);
+    } else {
+      const t = Date.now() / 600;
+      vals = Array.from({ length: BARS }, (_, i) => 0.05 + Math.abs(Math.sin(t + i * 0.5)) * 0.08);
+    }
+
+    const bw = W / BARS;
+    for (let i = 0; i < BARS; i++) {
+      smooth[i] += (vals[i] - smooth[i]) * 0.35;
+      const h = smooth[i] * H * 0.9;
+      const x = i * bw + 2, y = H - h;
+      const g = ctx.createLinearGradient(0, y, 0, H);
+      g.addColorStop(0, '#eaffff'); g.addColorStop(0.4, '#6cc6ff'); g.addColorStop(1, '#1d5aa0');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, bw - 4, h);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillRect(x, y, bw - 4, 2);
+    }
+    const gl = ctx.createLinearGradient(0, 0, 0, H * 0.5);
+    gl.addColorStop(0, 'rgba(255,255,255,0.25)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gl; ctx.fillRect(0, 0, W, H * 0.5);
+  })();
+
+  // 保存済みの音量を復元する (未保存 / ブラウザ実行時は既定の 0.7)
+  setVolume(0.7, false);
+  if (lib) {
+    lib.getSettings().then(s => {
+      if (typeof s.volume === 'number' && s.volume >= 0 && s.volume <= 1) setVolume(s.volume, false);
+    });
+  }
+  refresh();
+})();
+</script>
+</body>
+</html>
